@@ -593,7 +593,10 @@ impl App {
         self.frame += 1;
         ctx.request_repaint();
         // When a page is still scanning (e.g. "--page results"), wait for it so the picture shows the result.
-        let busy = (matches!(self.health.step, pages::HealthStep::Scanning) || (self.page == Page::Drivers && self.driver_updates.is_none()) || (self.page == Page::Software && self.upgrades.is_none()) || (self.page == Page::Tools && self.tools.tab == 0 && self.programs.is_none()) || (self.page == Page::Tools && self.tools.tab == 7 && self.tools.vols.is_none()) || (self.page == Page::Perf && self.heavy.is_none()) || (self.page == Page::Options && self.options_tab == 4 && self.tools.ck_sites.is_none())) && self.frame < 3000;
+        let busy = (matches!(self.health.step, pages::HealthStep::Scanning) || (self.page == Page::Drivers && self.driver_updates.is_none()) || (self.page == Page::Software && self.upgrades.is_none()) || (self.page == Page::Tools && self.tools.tab == 0 && self.programs.is_none()) || (self.page == Page::Tools && self.tools.tab == 7 && self.tools.vols.is_none()) || (self.page == Page::Perf && self.heavy.is_none()) || (self.page == Page::Options && self.options_tab == 4 && self.tools.ck_sites.is_none())
+            || (self.page == Page::Tools && self.tools.tab == more_pages::TOOL_POOLS && (self.tools.pool_free.is_none() || self.tools.pools_loading))
+            || (self.page == Page::Options && self.options_tab == more_pages::OPT_ABOUT && self.update.lock().map(|s| matches!(*s, update::State::Idle | update::State::Checking)).unwrap_or(false)))
+            && self.frame < 3000;
         if self.frame >= 120 && !self.shot_requested && !busy {
             self.shot_requested = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot);
@@ -852,6 +855,10 @@ fn main() -> eframe::Result<()> {
         .filter(|_| screenshot.is_some())
         .unwrap_or([1006.0, 700.0]);
     let demo_cleaned = screenshot.is_some() && args.windows(2).any(|w| w[0] == "--demo" && w[1] == "cleaned");
+    // "--demo pools": an example storage pool for screenshots on a PC without one (nothing is changed).
+    if screenshot.is_some() && args.windows(2).any(|w| w[0] == "--demo" && w[1] == "pools") {
+        storage::DEMO_POOLS.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     if let Some(px) = args.iter().position(|a| a == "--scroll").and_then(|i| args.get(i + 1)).and_then(|s| s.parse::<u32>().ok()) {
         pages::SCREENSHOT_SCROLL.store(px, std::sync::atomic::Ordering::Relaxed);
     }
@@ -942,6 +949,17 @@ fn main() -> eframe::Result<()> {
                     Some(Page::Tools)
                 }
                 Some("options") => Some(Page::Options),
+                Some("pools") => {
+                    app.tools.tab = more_pages::TOOL_POOLS;
+                    Some(Page::Tools)
+                }
+                Some("about") => {
+                    app.options_tab = more_pages::OPT_ABOUT;
+                    // Show the real update check result in the picture.
+                    let c = app.ctx.clone();
+                    update::check_in_background(app.update.clone(), move || c.request_repaint());
+                    Some(Page::Options)
+                }
                 _ => None,
             };
             if let Some(p) = page {

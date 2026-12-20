@@ -4,6 +4,31 @@
 
 A PC cleaner for Windows 11 and Windows Server, in the style of CCleaner, written in Rust.
 
+## Screenshots
+
+Each picture follows your GitHub theme (light or dark).
+
+**Custom Clean:** choose what's cleaned in each browser, Windows and your apps.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/custom-clean-dark.png">
+  <img src="docs/screenshots/custom-clean-light.png" alt="Flash Cleaner Custom Clean page" width="760">
+</picture>
+
+**Tools › Manage Pools:** add drives to a Storage Spaces pool, or take one out safely. This picture shows an example pool.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/manage-pools-dark.png">
+  <img src="docs/screenshots/manage-pools-light.png" alt="Flash Cleaner Manage Pools page" width="760">
+</picture>
+
+**Options › About:** version, updates from GitHub, and this PC.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/about-dark.png">
+  <img src="docs/screenshots/about-light.png" alt="Flash Cleaner About page with the Updates box" width="760">
+</picture>
+
 ## Install
 
 Download `FlashCleaner-Setup-<version>.exe` from [Releases](https://github.com/planetpannett/flash-cleaner/releases) and run it.

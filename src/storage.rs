@@ -332,6 +332,55 @@ pub fn size_text(b: u64) -> String {
 /// Points of fill difference between drives above which a rebalance is suggested (**estimated**).
 pub const REBALANCE_SUGGEST_GAP: f32 = 10.0;
 
+/// Screenshots only ("--demo pools"): show an example pool instead of reading this PC's.
+pub static DEMO_POOLS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn demo_pool_info() -> (Vec<Pool>, Vec<FreeDisk>) {
+    const GB: u64 = 1 << 30;
+    let disk = |n: &str, name: &str, media: &str, bus: &str, size: u64, used: u64| PoolDisk {
+        name: name.into(),
+        media: media.into(),
+        size,
+        used,
+        id: format!("demo-{n}"),
+        number: n.into(),
+        bus: bus.into(),
+        usage: "Auto-Select".into(),
+        health: "Healthy".into(),
+        status: "OK".into(),
+    };
+    let disks = vec![
+        disk("1", "Samsung SSD 870 EVO 2TB", "SSD", "SATA", 1863 * GB, 1012 * GB),
+        disk("2", "Crucial MX500 2TB", "SSD", "SATA", 1863 * GB, 988 * GB),
+        disk("3", "WDC WD40EFRX 4TB", "HDD", "SATA", 3726 * GB, 1003 * GB),
+    ];
+    let used = disks.iter().map(|d| d.used).sum();
+    let size = disks.iter().map(|d| d.size).sum();
+    let pool = Pool {
+        name: "Storage pool".into(),
+        health: "Healthy".into(),
+        size,
+        used,
+        disks,
+        spaces: vec![PoolSpace {
+            name: "Storage space".into(),
+            resiliency: "Mirror".into(),
+            copies: 2,
+            redundancy: 1,
+            columns: 1,
+            size: 3600 * GB,
+            footprint: used,
+            thin: true,
+            health: "Healthy".into(),
+            letters: "E:".into(),
+        }],
+        clustered: false,
+        read_only: false,
+    };
+    let free = vec![FreeDisk { name: "Seagate IronWolf 8TB".into(), media: "HDD".into(), size: 7452 * GB, id: "demo-4".into(), number: "4".into(), bus: "SATA".into(), can_pool: true, reason: String::new() }];
+    (vec![pool], free)
+}
+
 /// Storage pools (without the primordial pool) and their drives.
 pub fn pools() -> Vec<Pool> {
     pool_info().0
@@ -339,6 +388,9 @@ pub fn pools() -> Vec<Pool> {
 
 /// Pools with their drives and storage spaces, plus drives not in any pool.
 pub fn pool_info() -> (Vec<Pool>, Vec<FreeDisk>) {
+    if DEMO_POOLS.load(std::sync::atomic::Ordering::Relaxed) {
+        return demo_pool_info();
+    }
     let script = r#"$rows = @(); Get-StoragePool -IsPrimordial $false -ErrorAction SilentlyContinue | ForEach-Object { $sp = $_; $rows += [pscustomobject]@{K='P'; A=$sp.FriendlyName; B="$($sp.HealthStatus)"; C=$sp.Size; D=$sp.AllocatedSize; E="$($sp.IsClustered)"; F="$($sp.IsReadOnly)"; G=''; H=''; I=''; J=''}; foreach ($pd in @($sp | Get-PhysicalDisk -ErrorAction SilentlyContinue)) { $rows += [pscustomobject]@{K='D'; A=$pd.FriendlyName; B="$($pd.MediaType)"; C=$pd.Size; D=$pd.AllocatedSize; E="$($pd.UniqueId)"; F="$($pd.DeviceId)"; G="$($pd.BusType)"; H="$($pd.Usage)"; I="$($pd.HealthStatus)"; J="$(@($pd.OperationalStatus) -join ',')"} }; foreach ($vd in @($sp | Get-VirtualDisk -ErrorAction SilentlyContinue)) { $l = ''; try { $l = (@($vd | Get-Disk -ErrorAction Stop | Get-Partition -ErrorAction Stop | Where-Object { $_.DriveLetter } | ForEach-Object { "$($_.DriveLetter):" }) -join ' ') } catch {}; $rows += [pscustomobject]@{K='V'; A=$vd.FriendlyName; B="$($vd.ResiliencySettingName)"; C=$vd.Size; D=$vd.FootprintOnPool; E="$($vd.NumberOfDataCopies)|$($vd.PhysicalDiskRedundancy)|$($vd.NumberOfColumns)"; F="$($vd.ProvisioningType)"; G="$($vd.HealthStatus)"; H=$l; I=''; J=''} } }; $boot = @(Get-Disk -ErrorAction SilentlyContinue | Where-Object { $_.IsBoot -or $_.IsSystem } | ForEach-Object { "$($_.Number)" }); foreach ($pd in @(Get-PhysicalDisk -ErrorAction SilentlyContinue)) { $why = "$(@($pd.CannotPoolReason) -join ', ')"; if ($why -match 'In a Pool' -or $boot -contains "$($pd.DeviceId)") { continue }; $rows += [pscustomobject]@{K='F'; A=$pd.FriendlyName; B="$($pd.MediaType)"; C=$pd.Size; D=0; E="$($pd.UniqueId)"; F="$($pd.DeviceId)"; G="$($pd.BusType)"; H="$($pd.CanPool)"; I=$why; J=''} }; $rows | ConvertTo-Csv -NoTypeInformation"#;
     let Some(text) = crate::system::run_hidden("powershell", &["-NoProfile", "-NonInteractive", "-Command", script]) else { return (vec![], vec![]) };
     let mut pools: Vec<Pool> = Vec::new();

@@ -1,0 +1,80 @@
+# Takes the README screenshots on GitHub's Windows machine (no personal information), in light
+# and dark mode, and saves them to docs/screenshots. Runs when this file changes, or by hand
+# (Actions › Screenshots › Run workflow).
+name: Screenshots
+
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/screenshots.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  screenshots:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build Flash Cleaner
+        run: cargo build --release --bin flash-cleaner
+
+      # The build machine has no graphics card: Mesa's software OpenGL (llvmpipe) draws the window.
+      - name: Software OpenGL (Mesa)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R pal1000/mesa-dist-win --pattern '*-release-msvc.7z' --dir mesa
+          $a = Get-ChildItem mesa -Filter *.7z | Select-Object -First 1
+          7z x $a.FullName -omesa\x -y | Out-Null
+          Copy-Item mesa\x\x64\*.dll target\release\ -Force
+          Get-ChildItem target\release\*.dll | Format-Table Name, Length
+
+      - name: Take screenshots
+        shell: pwsh
+        env:
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          New-Item -ItemType Directory -Force docs\screenshots | Out-Null
+          $exe = Resolve-Path target\release\flash-cleaner.exe
+          $shots = @(
+            @{ name = 'custom-clean'; args = @('--page', 'custom') },
+            @{ name = 'manage-pools'; args = @('--page', 'pools', '--demo', 'pools') },
+            @{ name = 'about'; args = @('--page', 'about') }
+          )
+          foreach ($s in $shots) {
+            foreach ($t in 'light', 'dark') {
+              $out = Join-Path $PWD "docs\screenshots\$($s.name)-$t.png"
+              $argList = @('--screenshot', "`"$out`"", '--theme', $t) + $s.args
+              $p = Start-Process -FilePath $exe -ArgumentList $argList -PassThru
+              if (-not $p.WaitForExit(180000)) { $p.Kill(); Write-Host "timed out: $out" }
+              if (Test-Path $out) { Get-Item $out | Format-Table Name, Length } else { Write-Host "missing: $out"; $missing = $true }
+            }
+          }
+          if ($missing) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: docs/screenshots/*.png
+          if-no-files-found: ignore
+
+      - name: Save to the repository
+        shell: pwsh
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/screenshots
+          git diff --cached --quiet
+          if ($LASTEXITCODE -ne 0) {
+            git commit -m "Update screenshots"
+            git push
+          }
