@@ -471,7 +471,9 @@ impl SetupApp {
         style.visuals = egui::Visuals::dark();
         style.visuals.selection.bg_fill = GREEN;
         style.visuals.extreme_bg_color = Color32::from_rgb(17, 19, 22);
-        cc.egui_ctx.set_style(style);
+        let style = std::sync::Arc::new(style);
+        cc.egui_ctx.set_style_of(egui::Theme::Dark, style.clone());
+        cc.egui_ctx.set_style_of(egui::Theme::Light, style);
         let logo = image::load_from_memory_with_format(include_bytes!("../assets/logo_96.png"), image::ImageFormat::Png).ok().map(|img| {
             let rgba = img.to_rgba8();
             let ci = egui::ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw());

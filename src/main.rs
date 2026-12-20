@@ -691,7 +691,12 @@ pub fn apply_style(ctx: &egui::Context) {
     style.spacing.item_spacing = vec2(8.0, 6.0);
     style.text_styles.insert(egui::TextStyle::Body, regular(14.0));
     style.text_styles.insert(egui::TextStyle::Button, regular(14.0));
-    ctx.set_style(style);
+    // egui keeps a light and a dark style and draws with the one matching Windows' mode. Flash
+    // Cleaner picks its own colours (Options > Settings > Appearance can differ from Windows), so
+    // both get them; otherwise parts of the window (bold labels, drop-downs) used egui's defaults.
+    let style = std::sync::Arc::new(style);
+    ctx.set_style_of(egui::Theme::Dark, style.clone());
+    ctx.set_style_of(egui::Theme::Light, style);
 }
 
 /// The window/taskbar icon: the green bucket logo built into the program file. It reads well on

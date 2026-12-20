@@ -1,4 +1,5 @@
 # Takes the README screenshots on GitHub's Windows machine (no personal information), in light
+# Re-run: change this line (last: theme fix).
 # and dark mode, and saves them to docs/screenshots. Runs when this file changes, or by hand
 # (Actions › Screenshots › Run workflow).
 name: Screenshots
