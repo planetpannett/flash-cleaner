@@ -1,0 +1,59 @@
+<!--
+  Flash Cleaner installer (WiX Toolset v4/v5). Built by build-release.bat:
+    wix build FlashCleaner.wxs -arch x64 -d Version=1.1.0 -o FlashCleaner-1.1.0-x64.msi
+  Installs to Program Files\Flash Cleaner with a Start menu shortcut and an uninstaller in
+  Settings > Apps. Upgrades replace older versions automatically.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Flash Cleaner"
+           Manufacturer="Anthony Pannett"
+           Version="$(var.Version)"
+           UpgradeCode="AF22EF5D-89AA-4CA4-A2BD-D873E85286C6"
+           Scope="perMachine"
+           Compressed="yes">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Flash Cleaner is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="FlashCleanerIcon" SourceFile="..\assets\flash_cleaner.ico" />
+    <Property Id="ARPPRODUCTICON" Value="FlashCleanerIcon" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Flash Cleaner">
+        <Component Id="MainExe" Guid="*">
+          <File Id="FlashCleanerExe" Source="..\target\release\flash-cleaner.exe" KeyPath="yes" />
+        </Component>
+        <Component Id="Notes" Guid="*">
+          <File Id="ImprovementsMd" Source="..\IMPROVEMENTS.md" KeyPath="yes" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenuShortcut" Guid="*">
+        <Shortcut Id="FlashCleanerShortcut"
+                  Name="Flash Cleaner"
+                  Description="Clean, update and repair your PC"
+                  Target="[INSTALLFOLDER]flash-cleaner.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="FlashCleanerIcon" />
+        <RegistryValue Root="HKCU" Key="Software\Flash Cleaner" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- Remove the scheduled clean when Flash Cleaner is uninstalled (not on upgrades). -->
+    <CustomAction Id="RemoveScheduledClean"
+                  Directory="INSTALLFOLDER"
+                  ExeCommand="&quot;[SystemFolder]schtasks.exe&quot; /Delete /TN &quot;\Flash Cleaner\Scheduled Clean&quot; /F"
+                  Execute="immediate"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="RemoveScheduledClean" Before="InstallFinalize" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="Flash Cleaner" Level="1">
+      <ComponentRef Id="MainExe" />
+      <ComponentRef Id="Notes" />
+      <ComponentRef Id="StartMenuShortcut" />
+    </Feature>
+  </Package>
+</Wix>

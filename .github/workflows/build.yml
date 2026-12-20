@@ -1,0 +1,63 @@
+# Builds Flash Cleaner on GitHub's Windows machines.
+# Every push: the Setup .exe is attached to the run under "Artifacts".
+# Publishing a release (or pushing a tag like v1.3.0) also attaches it to that release.
+name: Build installer
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Tests
+        run: cargo test --release --bin flash-cleaner
+
+      - name: Build Flash Cleaner and Setup
+        run: cargo build --release
+
+      - name: Make FlashCleaner-Setup-<version>.exe
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $out = Join-Path $PWD "dist\FlashCleaner-Setup-$ver.exe"
+          # Setup + the app + the app's length + "FCSETUP1" (Setup reads the app back out of itself).
+          $s = [IO.File]::ReadAllBytes("target\release\flash-cleaner-setup.exe")
+          $a = [IO.File]::ReadAllBytes("target\release\flash-cleaner.exe")
+          $f = [IO.File]::Create($out)
+          $f.Write($s, 0, $s.Length); $f.Write($a, 0, $a.Length)
+          $f.Write([BitConverter]::GetBytes([UInt64]$a.Length), 0, 8)
+          $m = [Text.Encoding]::ASCII.GetBytes('FCSETUP1'); $f.Write($m, 0, 8)
+          $f.Close()
+          Get-Item $out | Format-List Name, Length
+
+      - name: Clippy (warnings only)
+        continue-on-error: true
+        run: cargo clippy --release --all-targets
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/*.exe
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/FlashCleaner-Setup-*.exe

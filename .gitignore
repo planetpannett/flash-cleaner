@@ -1,0 +1,10 @@
+/target
+/dist
+/backup_*
+/installer/.wix
+/installer/*.exe
+/installer/*.msi
+/shots
+*.pdb
+/MECHANICS.md
+/mechanics.json
