@@ -426,6 +426,12 @@ fn uninstall(dir: PathBuf, remove_settings: bool, p: Shared, ctx: egui::Context)
                 let _ = std::fs::remove_dir_all(PathBuf::from(a).join("FlashCleaner"));
             }
             let _ = std::fs::remove_dir_all(std::env::temp_dir().join("FlashCleaner"));
+            // Work folders (see work_dir in system.rs)
+            if let Some(rd) = std::env::var_os("ProgramData").and_then(|p| std::fs::read_dir(p).ok()) {
+                for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with("FlashCleaner-work-")) {
+                    let _ = std::fs::remove_dir_all(e.path());
+                }
+            }
         }
         // uninstall.exe is running, so delete it (and the folder) just after it closes.
         let cmd = format!("ping 127.0.0.1 -n 3 >nul & del /f /q \"{}\" & rmdir \"{}\"", dir.join(UNINSTALLER).display(), dir.display());

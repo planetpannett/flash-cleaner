@@ -368,6 +368,12 @@ pub fn handle(app: &mut App, msg: Msg) {
         }
         Msg::RegFixed(rep) => {
             app.tools.reg_busy = false;
+            if let Some(why) = &rep.stopped {
+                let msg = format!("Nothing was changed: the backup couldn't be made — {why}");
+                app.tools.reg_status = msg.clone();
+                app.toast(msg);
+                return;
+            }
             // Whatever couldn't be fixed stays on the list, with the reason.
             app.tools.reg_failed = rep.failures.iter().map(|(i, why)| (i.entry_path(), why.clone())).collect();
             app.tools.reg_issues = if rep.failures.is_empty() { None } else { Some(rep.failures.iter().map(|(i, _)| i.clone()).collect()) };
@@ -1224,12 +1230,16 @@ fn custom_page(app: &mut App, ui: &mut Ui, rect: Rect) {
                         parts.push(format!("{skipped} files in use were skipped"));
                     }
                 }
+                let plain: u64 = app.custom.cleaned.iter().map(|f| f.1.not_overwritten).sum();
+                if plain > 0 {
+                    parts.push(format!("{plain} files couldn't be overwritten first and were deleted normally"));
+                }
                 let mut s = parts.join(" · ");
                 let p = app.custom.passes_used;
                 s += &if p == 0 {
                     " · normal deletion (0 overwrite passes)".to_string()
                 } else {
-                    format!(" · each file overwritten with {p} pass{} before deletion", if p == 1 { "" } else { "es" })
+                    format!(" · {} overwritten with {p} pass{} before deletion", if plain > 0 { "the other files" } else { "each file" }, if p == 1 { "" } else { "es" })
                 };
                 // String 301: "Cleaning Completed - (%1 secs)", time with three decimals.
                 let t = if app.settings.show_time_taken { format!(" - ({:.3} secs)", app.custom.secs) } else { String::new() };

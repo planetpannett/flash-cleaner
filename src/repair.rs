@@ -25,10 +25,8 @@ pub struct RepairStatus {
 
 pub type Shared = Arc<Mutex<RepairStatus>>;
 
-fn log_dir() -> PathBuf {
-    let d = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&d);
-    d
+fn log_dir() -> std::io::Result<PathBuf> {
+    crate::system::work_dir("")
 }
 
 /// sfc writes UTF-16 when redirected, DISM writes the console code page: handle both.
@@ -95,7 +93,17 @@ pub fn start(job: Job, status: Shared, ctx: eframe::egui::Context) {
         *s = RepairStatus { running: true, step: "Waiting for permission…".into(), ..Default::default() };
     }
     std::thread::spawn(move || {
-        let dir = log_dir();
+        let dir = match log_dir() {
+            Ok(d) => d,
+            Err(e) => {
+                if let Ok(mut s) = status.lock() {
+                    s.running = false;
+                    s.result = Some((format!("Nothing was run — couldn't make a work folder ({e})."), vec![], false));
+                }
+                ctx.request_repaint();
+                return;
+            }
+        };
         let dism_log = dir.join("repair_dism.txt");
         let sfc_log = dir.join("repair_sfc.txt");
         let done = dir.join("repair_done.txt");

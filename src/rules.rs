@@ -737,12 +737,16 @@ pub struct Cleaned {
     /// Files in use that Windows will remove at the next restart.
     pub at_restart: u64,
     pub restart_bytes: u64,
+    /// Deleted (and counted above), but secure deletion couldn't overwrite them first.
+    pub not_overwritten: u64,
 }
 
 /// What happened to one file.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Outcome {
     Deleted,
+    /// Deleted, but its contents couldn't be overwritten first (secure deletion only).
+    NotOverwritten,
     /// In use now; Windows deletes it when it next starts.
     AtRestart,
     Failed,
@@ -772,6 +776,11 @@ fn add_outcome(c: &mut Cleaned, o: Outcome, size: u64) {
         Outcome::Deleted => {
             c.bytes += size;
             c.count += 1;
+        }
+        Outcome::NotOverwritten => {
+            c.bytes += size;
+            c.count += 1;
+            c.not_overwritten += 1;
         }
         Outcome::AtRestart => {
             c.at_restart += 1;
@@ -880,8 +889,8 @@ fn hide_name_and_size(path: &Path) -> PathBuf {
 }
 
 fn delete_file(path: &Path, s: &Settings) -> Outcome {
-    if delete_now(path, s) {
-        return Outcome::Deleted;
+    if let Some(outcome) = delete_now(path, s) {
+        return outcome;
     }
     // Still there and in use (sharing violation): let Windows remove it at the next restart.
     let in_use = std::fs::OpenOptions::new().write(true).open(path).map_err(|e| e.raw_os_error() == Some(32) || e.raw_os_error() == Some(33)).err().unwrap_or(false);
@@ -891,7 +900,7 @@ fn delete_file(path: &Path, s: &Settings) -> Outcome {
     Outcome::Failed
 }
 
-fn delete_now(path: &Path, s: &Settings) -> bool {
+fn delete_now(path: &Path, s: &Settings) -> Option<Outcome> {
     let mut path = path.to_path_buf();
     if s.secure_delete {
         // Read-only files can't be overwritten until the flag is cleared (BleachBit does the same).
@@ -904,12 +913,17 @@ fn delete_now(path: &Path, s: &Settings) -> bool {
             }
         }
     }
-    if s.secure_delete && link_count(&path) <= 1 && overwrite(&path, s.wipe_method) {
-        path = hide_name_and_size(&path);
+    let mut done = Outcome::Deleted;
+    if s.secure_delete {
+        if link_count(&path) <= 1 && overwrite(&path, s.wipe_method) {
+            path = hide_name_and_size(&path);
+        } else {
+            done = Outcome::NotOverwritten;
+        }
     }
     let path = path.as_path();
     if std::fs::remove_file(path).is_ok() {
-        return true;
+        return Some(done);
     }
     // Read-only files: clear the flag and try again.
     if let Ok(md) = std::fs::metadata(path) {
@@ -917,9 +931,9 @@ fn delete_now(path: &Path, s: &Settings) -> bool {
         #[allow(clippy::permissions_set_readonly_false)]
         p.set_readonly(false);
         let _ = std::fs::set_permissions(path, p);
-        return std::fs::remove_file(path).is_ok();
+        return std::fs::remove_file(path).is_ok().then_some(done);
     }
-    false
+    None
 }
 
 /// Folders that must stay even when empty. BleachBit keeps %TEMP%\Low (Cleaner.py "tmp"):
@@ -1026,5 +1040,26 @@ pub fn human(bytes: u64) -> String {
         format!("{:.0} KB", b / 1024.0)
     } else {
         format!("{} bytes", bytes)
+    }
+}
+
+#[cfg(all(test, windows))]
+mod delete_tests {
+    use super::*;
+
+    #[test]
+    fn says_when_a_file_could_not_be_overwritten() {
+        let d = std::env::temp_dir().join(format!("flash-cleaner-delete-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let s = Settings { secure_delete: true, ..Default::default() };
+        let (plain, linked, other) = (d.join("plain.txt"), d.join("linked.txt"), d.join("other.txt"));
+        std::fs::write(&plain, "secret").unwrap();
+        std::fs::write(&linked, "shared").unwrap();
+        std::fs::hard_link(&linked, &other).unwrap();
+        assert_eq!(delete_file(&plain, &s), Outcome::Deleted);
+        assert_eq!(delete_file(&linked, &s), Outcome::NotOverwritten);
+        assert!(!linked.exists());
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "shared");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

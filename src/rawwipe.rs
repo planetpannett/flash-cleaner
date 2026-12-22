@@ -152,8 +152,7 @@ pub fn run(d: &crate::wiper::DriveInfo, method: WipeMethod, ssd: bool, status: &
     if d.protected {
         return Err("This drive holds Windows or Flash Cleaner and can't be wiped completely.".into());
     }
-    let dir = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = crate::system::work_dir("").map_err(|e| format!("Nothing was wiped — couldn't make a work folder ({e})."))?;
     let status_file = dir.join(format!("rawwipe_{}.txt", d.letter));
     let cancel_file = dir.join(format!("rawwipe_{}.cancel", d.letter));
     let _ = std::fs::remove_file(&status_file);

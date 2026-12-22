@@ -3,8 +3,9 @@
 //! Cleaner, installs the new version over the old one (settings kept) and opens it again.
 //! Same as Flash Title Cards' updater.
 fn trace(_s: &str) {}
+use sha2::Digest;
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ pub struct Release {
     pub setup_url: String,
     pub setup_name: String,
     pub size: u64,
+    /// SHA-256 GitHub lists for the setup (lower-case hex)
+    pub sha256: String,
 }
 
 #[derive(Clone, Debug)]
@@ -94,7 +97,17 @@ pub fn check() -> Result<Option<Release>, String> {
         setup_url: asset.get("browser_download_url").and_then(|u| u.as_str()).unwrap_or("").to_string(),
         setup_name: asset.get("name").and_then(|n| n.as_str()).unwrap_or("FlashCleaner-Setup.exe").to_string(),
         size: asset.get("size").and_then(|s| s.as_u64()).unwrap_or(0),
+        sha256: checksum(asset.get("digest").and_then(|d| d.as_str()).unwrap_or("")),
     }))
+}
+
+/// "sha256:AB12…" as GitHub lists it -> "ab12…"; empty if it isn't one.
+fn checksum(digest: &str) -> String {
+    digest
+        .strip_prefix("sha256:")
+        .filter(|h| h.len() == 64 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .unwrap_or("")
+        .to_ascii_lowercase()
 }
 
 /// Download the setup to %TEMP%, reporting progress.
@@ -102,17 +115,22 @@ fn download(rel: &Release, state: &Arc<Mutex<State>>, repaint: &dyn Fn()) -> Res
     if rel.setup_url.is_empty() {
         return Err("the release has no download link".into());
     }
+    if rel.sha256.is_empty() {
+        return Err("GitHub hasn't listed a checksum for this download yet – try again later".into());
+    }
     let resp = agent()
         .get(&rel.setup_url)
         .timeout(Duration::from_secs(600))
         .call()
         .map_err(|e| format!("download failed ({e})"))?;
     let total = resp.header("Content-Length").and_then(|l| l.parse().ok()).unwrap_or(rel.size);
-    let path = std::env::temp_dir().join(&rel.setup_name);
+    let name = Path::new(&rel.setup_name).file_name().ok_or("the release's file name isn't valid")?;
+    let path = crate::system::work_dir("update").map_err(|e| format!("couldn't make a folder for the download ({e})"))?.join(name);
     let mut file = std::fs::File::create(&path).map_err(|e| format!("couldn't save the download ({e})"))?;
     let mut reader = resp.into_reader();
     let mut buf = vec![0u8; 64 * 1024];
     let mut got: u64 = 0;
+    let mut hash = sha2::Sha256::new();
     let mut last_report = 0u64;
     loop {
         let n = reader.read(&mut buf).map_err(|e| format!("download interrupted ({e})"))?;
@@ -120,6 +138,7 @@ fn download(rel: &Release, state: &Arc<Mutex<State>>, repaint: &dyn Fn()) -> Res
             break;
         }
         file.write_all(&buf[..n]).map_err(|e| format!("couldn't save the download ({e})"))?;
+        hash.update(&buf[..n]);
         got += n as u64;
         if got - last_report >= 256 * 1024 {
             last_report = got;
@@ -134,6 +153,12 @@ fn download(rel: &Release, state: &Arc<Mutex<State>>, repaint: &dyn Fn()) -> Res
     if total > 0 && got != total {
         let _ = std::fs::remove_file(&path);
         return Err("the download was incomplete – try again".into());
+    }
+    // exactly the file that was released, not a damaged or swapped one
+    let sum: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if sum != rel.sha256 {
+        let _ = std::fs::remove_file(&path);
+        return Err("the download doesn't match the released file, so it was thrown away – try again".into());
     }
     // a real Windows program starts with "MZ"
     let mut head = [0u8; 2];
@@ -203,6 +228,15 @@ pub fn install_in_background(rel: Release, state: Arc<Mutex<State>>, repaint: im
 #[cfg(test)]
 mod tests {
     use super::is_newer;
+
+    #[test]
+    fn checksums() {
+        let h = "AB".repeat(32);
+        assert_eq!(super::checksum(&format!("sha256:{h}")), h.to_lowercase());
+        assert_eq!(super::checksum("sha256:12"), "");
+        assert_eq!(super::checksum(&format!("md5:{h}")), "");
+        assert_eq!(super::checksum(""), "");
+    }
 
     #[test]
     fn versions() {

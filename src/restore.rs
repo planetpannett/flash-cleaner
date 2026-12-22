@@ -28,10 +28,8 @@ fn kind_name(t: &str) -> String {
     }
 }
 
-fn dir() -> PathBuf {
-    let d = std::env::temp_dir().join("FlashCleaner").join("restore");
-    let _ = std::fs::create_dir_all(&d);
-    d
+fn dir() -> std::io::Result<PathBuf> {
+    crate::system::work_dir("restore")
 }
 
 fn read_text(p: &PathBuf) -> String {
@@ -46,7 +44,7 @@ fn read_text(p: &PathBuf) -> String {
 
 /// Run a PowerShell script with administrator rights and return what it wrote to `$out`.
 fn run_admin(body: &str) -> Result<String, String> {
-    let d = dir();
+    let d = dir().map_err(|e| e.to_string())?;
     let out = d.join("out.txt");
     let _ = std::fs::remove_file(&out);
     let script = format!("$out = '{}'\ntry {{\n{body}\n}} catch {{ \"ERR|$($_.Exception.Message)\" | Out-File -Encoding utf8 $out }}\n", out.display());

@@ -255,7 +255,11 @@ impl Settings {
         for (k, v) in &self.checked {
             out += &format!("Rule.{}={}\n", k, f(*v));
         }
-        let _ = std::fs::write(path, out);
+        // A new file, then swapped in, so a crash or full disk can't leave half a settings file.
+        let tmp = path.with_extension("tmp");
+        if std::fs::write(&tmp, out).is_ok() {
+            let _ = std::fs::rename(&tmp, path);
+        }
     }
 }
 

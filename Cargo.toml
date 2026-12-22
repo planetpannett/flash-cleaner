@@ -1,6 +1,6 @@
 [package]
 name = "flash-cleaner"
-version = "1.3.0"
+version = "1.3.1"
 edition = "2021"
 
 [[bin]]
@@ -16,12 +16,16 @@ path = "src/setup.rs"
 eframe = { version = "0.29", default-features = false, features = ["glow", "default_fonts"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 # Reads browser cookie databases (site names only) so chosen sites' cookies can be kept.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 # Update check: asks GitHub for the latest release and downloads its Setup (as Flash Title Cards).
 ureq = "2"
 serde_json = "1"
+# Checks a downloaded update against the checksum GitHub lists for it.
+sha2 = "0.10"
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Authorization",
     "Win32_UI_Shell",
     "Win32_System_SystemInformation",
     "Win32_System_DataExchange",

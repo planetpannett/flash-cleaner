@@ -1,4 +1,4 @@
-# Flash Cleaner 1.3.0
+# Flash Cleaner 1.3.1
 
 <p align="center"><img src="assets/icon_256.png" alt="Flash Cleaner logo" width="128"></p>
 

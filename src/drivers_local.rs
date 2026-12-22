@@ -304,8 +304,7 @@ fn check_catalogs(paths: &[PathBuf]) -> std::collections::HashMap<PathBuf, (Stri
     if paths.is_empty() {
         return map;
     }
-    let dir = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&dir);
+    let Ok(dir) = crate::system::work_dir("") else { return map };
     let list = dir.join("driver_catalogs.txt");
     let text: String = paths.iter().map(|p| format!("{}\r\n", p.display())).collect();
     if std::fs::write(&list, text.as_bytes()).is_err() {
@@ -510,8 +509,10 @@ pub struct LocalInstallReport {
 /// point. Each .inf is added to the driver store and installed on the devices it fits.
 pub fn install(infs: &[PathBuf], current_infs: &[String]) -> LocalInstallReport {
     let mut rep = LocalInstallReport::default();
-    let dir = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&dir);
+    let Ok(dir) = crate::system::work_dir("") else {
+        rep.cancelled = true;
+        return rep;
+    };
     let list = dir.join("local_drivers.txt");
     let out = dir.join("local_drivers_result.txt");
     let script_path = dir.join("local_drivers.ps1");

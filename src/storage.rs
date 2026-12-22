@@ -603,7 +603,7 @@ fn ps_quote(s: &str) -> String {
 }
 
 fn pool_stop_file() -> PathBuf {
-    dir().join("pool_stop")
+    dir().unwrap_or_default().join("pool_stop")
 }
 
 /// Ask a running remove/rebalance to stop. Data stays safe: the drive is put back in use.
@@ -691,7 +691,16 @@ fn run_pool_job(action: PoolAction, pool: String, disk: String, body: String, ok
         *s = PoolStatus { running: true, action, pool: pool.clone(), disk: disk.clone(), finished, ..Default::default() };
     }
     std::thread::spawn(move || {
-        let d = dir();
+        let Ok(d) = dir() else {
+            if let Ok(mut s) = status.lock() {
+                s.running = false;
+                s.stopping = false;
+                s.result = Some(("Couldn't prepare the job".into(), false));
+                s.finished += 1;
+            }
+            ctx.request_repaint();
+            return;
+        };
         let log = d.join("pool.txt");
         let stop = pool_stop_file();
         let _ = std::fs::remove_file(&log);
@@ -977,10 +986,8 @@ pub struct StorageStatus {
 
 pub type Shared = Arc<Mutex<StorageStatus>>;
 
-fn dir() -> PathBuf {
-    let d = std::env::temp_dir().join("FlashCleaner").join("storage");
-    let _ = std::fs::create_dir_all(&d);
-    d
+fn dir() -> std::io::Result<PathBuf> {
+    crate::system::work_dir("storage")
 }
 
 fn read(p: &PathBuf) -> String {
@@ -1082,7 +1089,14 @@ pub fn start(job: Job, letters: Vec<char>, status: Shared, ctx: eframe::egui::Co
         *s = StorageStatus { running: true, ..Default::default() };
     }
     std::thread::spawn(move || {
-        let d = dir();
+        let Ok(d) = dir() else {
+            if let Ok(mut s) = status.lock() {
+                s.running = false;
+                s.cancelled = true;
+            }
+            ctx.request_repaint();
+            return;
+        };
         for l in &letters {
             let _ = std::fs::remove_file(d.join(format!("{l}.txt")));
         }

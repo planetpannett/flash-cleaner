@@ -682,22 +682,24 @@ fn stamp() -> String {
     format!("fc_{}{:02}{:02}_{:02}{:02}{:02}.reg", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond)
 }
 
-/// Export every key the fixes touch into one .reg file. Returns its path.
-pub fn backup(issues: &[&Issue]) -> Option<PathBuf> {
+/// Export every key the fixes touch into one .reg file. Returns its path, or why the backup
+/// isn't complete (then nothing may be changed).
+pub fn backup(issues: &[&Issue]) -> Result<PathBuf, String> {
     let dir = backup_dir();
-    std::fs::create_dir_all(&dir).ok()?;
+    std::fs::create_dir_all(&dir).map_err(|e| format!("couldn't make the folder {} ({e})", dir.display()))?;
     let target = dir.join(stamp());
-    let tmp = std::env::temp_dir().join("flash_cleaner_export.reg");
-    let mut keys: Vec<String> = issues.iter().map(|i| i.key_path()).collect();
+    let tmp = crate::system::work_dir("").map_err(|e| format!("couldn't make a work folder ({e})"))?.join("export.reg");
+    // A key that has gone since the scan has nothing to back up.
+    let mut keys: Vec<String> = issues.iter().filter(|i| still_there(i)).map(|i| i.key_path()).collect();
     keys.sort();
     keys.dedup();
     let mut combined = String::from("Windows Registry Editor Version 5.00\r\n");
     for k in keys {
         let _ = std::fs::remove_file(&tmp);
         if !crate::system::run_hidden_ok("reg", &["export", &k, &tmp.to_string_lossy(), "/y"]) {
-            continue;
+            return Err(format!("Windows couldn't export {k}"));
         }
-        let Ok(bytes) = std::fs::read(&tmp) else { continue };
+        let bytes = std::fs::read(&tmp).map_err(|e| format!("couldn't read the export of {k} ({e})"))?;
         let text = if bytes.starts_with(&[0xFF, 0xFE]) { utf16_bytes(&bytes[2..]) } else { String::from_utf8_lossy(&bytes).to_string() };
         for line in text.lines().skip(1) {
             combined.push_str(line);
@@ -709,8 +711,25 @@ pub fn backup(issues: &[&Issue]) -> Option<PathBuf> {
     for u in combined.encode_utf16() {
         out.extend_from_slice(&u.to_le_bytes());
     }
-    std::fs::write(&target, out).ok()?;
-    Some(target)
+    use std::io::Write;
+    let save = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&target)?;
+        f.write_all(&out)?;
+        f.sync_all()
+    };
+    save().map_err(|e| format!("couldn't save {} ({e})", target.display()))?;
+    Ok(target)
+}
+
+/// False only when Windows says the key doesn't exist.
+fn still_there(i: &Issue) -> bool {
+    let p = w(&i.key);
+    let mut h: HKEY = std::ptr::null_mut();
+    let r = unsafe { RegOpenKeyExW(i.root.handle(), p.as_ptr(), 0, KEY_READ, &mut h) };
+    if r == 0 {
+        drop(Key(h));
+    }
+    r != 2
 }
 
 /// Apply one fix; Err(Windows error code) when it couldn't be done.
@@ -768,13 +787,22 @@ pub struct FixReport {
     pub fixed: usize,
     pub failed: usize,
     pub backup: Option<PathBuf>,
+    /// Why nothing was changed: the backup that was asked for couldn't be made.
+    pub stopped: Option<String>,
     /// The issues that couldn't be fixed, with the reason.
     pub failures: Vec<(Issue, String)>,
 }
 
 pub fn fix(issues: &[Issue], make_backup: bool) -> FixReport {
     let chosen: Vec<&Issue> = issues.iter().filter(|i| i.selected).collect();
-    let backup = if make_backup { backup(&chosen) } else { None };
+    let backup = if make_backup {
+        match backup(&chosen) {
+            Ok(p) => Some(p),
+            Err(why) => return FixReport { fixed: 0, failed: 0, backup: None, stopped: Some(why), failures: vec![] },
+        }
+    } else {
+        None
+    };
     let mut fixed = 0;
     let mut failures = Vec::new();
     for i in chosen {
@@ -788,5 +816,5 @@ pub fn fix(issues: &[Issue], make_backup: bool) -> FixReport {
             }
         }
     }
-    FixReport { fixed, failed: failures.len(), backup, failures }
+    FixReport { fixed, failed: failures.len(), backup, stopped: None, failures }
 }

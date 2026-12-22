@@ -16,12 +16,84 @@ pub fn run_hidden(exe: &str, args: &[&str]) -> Option<String> {
     Some(text)
 }
 
+/// A folder only administrators and Windows itself can open, for the scripts Flash Cleaner runs
+/// with administrator rights, their results and downloaded updates. In %TEMP% any program could
+/// swap a script between it being written and being run. New for each run, with a name nobody can
+/// have made beforehand; ones left by earlier runs go after a week.
+pub fn work_dir(sub: &str) -> std::io::Result<PathBuf> {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _one = MAKING.lock();
+    let base = match DIR.get() {
+        Some(d) if d.is_dir() => d.clone(),
+        _ => {
+            let d = make_work_dir()?;
+            DIR.get_or_init(|| d).clone()
+        }
+    };
+    let dir = if sub.is_empty() { base } else { base.join(sub) };
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
+
+/// Delete what's in a work folder (results of the last run), not the folder.
+fn clear_dir(dir: &std::path::Path) {
+    if dir.as_os_str().is_empty() {
+        return;
+    }
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let _ = std::fs::remove_file(e.path());
+    }
+}
+
+const WORK_PREFIX: &str = "FlashCleaner-work-";
+
+fn make_work_dir() -> std::io::Result<PathBuf> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::ConvertStringSecurityDescriptorToSecurityDescriptorW;
+    use windows_sys::Win32::Security::SECURITY_ATTRIBUTES;
+    use windows_sys::Win32::Storage::FileSystem::CreateDirectoryW;
+    let data = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    if let Ok(rd) = std::fs::read_dir(&data) {
+        for e in rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(WORK_PREFIX)) {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|a| a.as_secs() > 7 * 86_400);
+            if old && e.file_type().is_ok_and(|t| t.is_dir()) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    let sddl: Vec<u16> = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)".encode_utf16().chain([0]).collect();
+    let mut sd = std::ptr::null_mut();
+    if unsafe { ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), 1, &mut sd, std::ptr::null_mut()) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    let sa = SECURITY_ATTRIBUTES { nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32, lpSecurityDescriptor: sd, bInheritHandle: 0 };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+    let mut result = Err(std::io::Error::other("no free name for the work folder"));
+    for n in 0..50u128 {
+        let dir = data.join(format!("{WORK_PREFIX}{}-{:x}", std::process::id(), now + n));
+        let w: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        // Fails if the folder is already there, so it's always one made here with these rights.
+        if unsafe { CreateDirectoryW(w.as_ptr(), &sa) } != 0 {
+            result = Ok(dir);
+            break;
+        }
+        let e = std::io::Error::last_os_error();
+        if e.kind() != std::io::ErrorKind::AlreadyExists {
+            result = Err(e);
+            break;
+        }
+    }
+    unsafe { LocalFree(sd as _) };
+    result
+}
+
 /// Run a PowerShell script body with administrator rights (one Windows permission prompt, none
 /// when Flash Cleaner already runs as administrator). The body writes its result to the file
 /// in `$out`; that text is returned. Err when the prompt was cancelled or the script failed.
 pub fn run_admin_script(name: &str, body: &str) -> Result<String, String> {
-    let d = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&d);
+    let d = work_dir("").map_err(|e| e.to_string())?;
     let out = d.join(format!("{name}_out.txt"));
     let _ = std::fs::remove_file(&out);
     let script = format!(
@@ -530,9 +602,8 @@ pub struct UninstallOutcome {
 /// installed afterwards, its normal uninstaller runs (so the person can finish it). Removal is
 /// confirmed by its uninstall registry entry disappearing.
 pub fn uninstall_batch(programs: &[Program], mut on_done: impl FnMut(UninstallOutcome)) {
-    let dir = std::env::temp_dir().join("FlashCleaner").join("uninstall");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = work_dir("uninstall").unwrap_or_default();
+    clear_dir(&dir);
     let q = |s: &str| s.replace('\'', "''");
     let mut script = String::from("$ErrorActionPreference='Continue'\nfunction Gone($k) { -not (Test-Path ('Registry::' + $k)) }\nfunction Run($c) { try { (Start-Process cmd -ArgumentList ('/c \"' + $c + '\"') -WindowStyle Hidden -Wait -PassThru).ExitCode } catch { -1 } }\n");
     for (i, p) in programs.iter().enumerate() {
@@ -556,7 +627,7 @@ pub fn uninstall_batch(programs: &[Program], mut on_done: impl FnMut(UninstallOu
             on_done(UninstallOutcome { name: p.name.clone(), removed: false, mode: String::new(), note: note.into() });
         }
     };
-    if std::fs::write(&sp, script).is_err() {
+    if dir.as_os_str().is_empty() || std::fs::write(&sp, script).is_err() {
         fail_all(&mut on_done, "Couldn't prepare the uninstall.");
         return;
     }
@@ -864,8 +935,7 @@ pub fn install_and_verify_drivers(ids: &[String]) -> DriverInstallReport {
 /// others), recording each step's Windows Update result and error code. Installing needs
 /// administrator rights, so it runs in an elevated PowerShell (Windows asks once).
 pub fn install_driver_updates(ids: &[String]) -> DriverInstallReport {
-    let dir = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = work_dir("").unwrap_or_default();
     let script_path = dir.join("install_drivers.ps1");
     let out_path = dir.join("install_drivers.txt");
     let _ = std::fs::remove_file(&out_path);
@@ -921,7 +991,7 @@ $lines | Out-File -Encoding utf8 $Out
     .replace("#RESTORE#", crate::drivers_local::RESTORE_POINT_PS)
     .replace("#BACKUPFN#", crate::drivers_local::DRIVER_BACKUP_PS);
     let empty = |cancelled: bool| DriverInstallReport { results: vec![], reboot: false, cancelled, pending_restart: false, error: None, unverified: 0, after: None, restore_point: None, backup: None };
-    if std::fs::write(&script_path, script).is_err() {
+    if dir.as_os_str().is_empty() || std::fs::write(&script_path, script).is_err() {
         return empty(true);
     }
     let inner = format!(
@@ -1075,9 +1145,8 @@ pub fn winget_reason(code: i64, output: &str) -> (bool, Option<String>) {
 /// kept; `on_done` is called as each finishes. `interactive` shows the program's own installer
 /// window instead of a silent install (some installers refuse silent mode).
 pub fn winget_update_batch(ids: &[String], interactive: bool, mut on_done: impl FnMut(UpgradeOutcome)) {
-    let dir = std::env::temp_dir().join("FlashCleaner").join("winget");
-    let _ = std::fs::remove_dir_all(&dir);
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = work_dir("winget").unwrap_or_default();
+    clear_dir(&dir);
     let safe = |id: &str| id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect::<String>();
     let mode = if interactive { "--interactive" } else { "--silent" };
     let mut script = String::from("$ErrorActionPreference='Continue'\n");
@@ -1096,7 +1165,7 @@ pub fn winget_update_batch(ids: &[String], interactive: bool, mut on_done: impl 
             on_done(UpgradeOutcome { id: id.clone(), ok: false, reason: Some(reason.to_string()) });
         }
     };
-    if std::fs::write(&script_path, script).is_err() {
+    if dir.as_os_str().is_empty() || std::fs::write(&script_path, script).is_err() {
         report_all(&mut on_done, "Couldn't prepare the update.");
         return;
     }
@@ -1134,5 +1203,24 @@ fn decode_any(b: &[u8]) -> String {
         String::from_utf16_lossy(&v)
     } else {
         String::from_utf8_lossy(b.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(b)).to_string()
+    }
+}
+
+#[cfg(test)]
+mod work_dir_tests {
+    use super::*;
+
+    #[test]
+    fn only_administrators_can_open_the_work_folder() {
+        let d = work_dir("scripts").unwrap();
+        let f = d.join("x.ps1");
+        std::fs::write(&f, "'hello'").unwrap();
+        for p in [d.parent().unwrap().to_path_buf(), d.clone(), f.clone()] {
+            let text = run_hidden("icacls", &[&p.to_string_lossy()]).unwrap();
+            assert_eq!(text.matches(":(").count(), 2, "{text}");
+            assert!(text.contains("SYSTEM:") && text.contains("Administrators:"), "{text}");
+        }
+        assert_eq!(work_dir("scripts").unwrap(), d);
+        let _ = std::fs::remove_dir_all(d.parent().unwrap());
     }
 }

@@ -199,8 +199,7 @@ pub fn wipe_entire_drive(d: &DriveInfo) -> Result<(), String> {
     if d.protected {
         return Err("This drive holds Windows or Flash Cleaner and can't be wiped completely.".into());
     }
-    let dir = std::env::temp_dir().join("FlashCleaner");
-    let _ = std::fs::create_dir_all(&dir);
+    let dir = crate::system::work_dir("").map_err(|e| format!("Nothing was wiped — couldn't make a work folder ({e})."))?;
     let out = dir.join("format_result.txt");
     let _ = std::fs::remove_file(&out);
     let fs = if ["NTFS", "exFAT", "FAT32"].contains(&d.fs.as_str()) { d.fs.clone() } else { "NTFS".into() };

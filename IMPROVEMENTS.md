@@ -183,6 +183,15 @@ under the TrueCrypt License).
   replaces an older .msi install (keeping the scheduled clean), adds Settings › Apps entry and an
   uninstaller (with an option to delete settings). `build-release.bat msi` still makes the .msi.
 
+## 1.3.1
+
+- **Registry Cleaner:** if you ask for a backup and it can't be made in full, nothing is changed and you're told why. Before, the fixes went ahead anyway.
+- **Secure delete:** the summary now says how many files couldn't be overwritten and were deleted normally.
+- **Settings** are saved in one step, so a crash can't leave half a settings file.
+- Scripts that run as administrator are now kept in a folder only administrators can open, instead of your Temp folder where another program could change them.
+- A downloaded update must match the checksum GitHub lists for it.
+- Updated the built-in SQLite.
+
 ## 1.3.0
 
 - **Runs as administrator**, like CCleaner: Windows asks once when Flash Cleaner opens. Every tool
